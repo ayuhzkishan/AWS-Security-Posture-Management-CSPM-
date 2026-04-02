@@ -1,0 +1,13 @@
+{
+  "AC-2":  { "id": "AC-2",  "family": "AC", "family_name": "Access Control",                        "title": "Account Management" },
+  "AC-3":  { "id": "AC-3",  "family": "AC", "family_name": "Access Control",                        "title": "Access Enforcement" },
+  "AC-6":  { "id": "AC-6",  "family": "AC", "family_name": "Access Control",                        "title": "Least Privilege" },
+  "AU-2":  { "id": "AU-2",  "family": "AU", "family_name": "Audit and Accountability",              "title": "Event Logging" },
+  "AU-9":  { "id": "AU-9",  "family": "AU", "family_name": "Audit and Accountability",              "title": "Protection of Audit Information" },
+  "CP-9":  { "id": "CP-9",  "family": "CP", "family_name": "Contingency Planning",                  "title": "System Backup" },
+  "CP-10": { "id": "CP-10", "family": "CP", "family_name": "Contingency Planning",                  "title": "System Recovery and Reconstitution" },
+  "IA-2":  { "id": "IA-2",  "family": "IA", "family_name": "Identification and Authentication",     "title": "MFA for Privileged Accounts" },
+  "IA-5":  { "id": "IA-5",  "family": "IA", "family_name": "Identification and Authentication",     "title": "Authenticator Management" },
+  "SC-7":  { "id": "SC-7",  "family": "SC", "family_name": "System and Communications Protection",  "title": "Boundary Protection" },
+  "SC-28": { "id": "SC-28", "family": "SC", "family_name": "System and Communications Protection",  "title": "Protection of Information at Rest" }
+}

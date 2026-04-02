@@ -1,0 +1,448 @@
+openapi: "3.1.0"
+
+info:
+  title: CloudSentry Scanner Module API
+  description: |
+    **NFR-032**: This document serves as the OpenAPI-style specification for
+    CloudSentry's Python scanner module API.
+
+    > **Note on architecture**: CloudSentry uses Streamlit as its UI layer.
+    > Streamlit is a single-process Python web framework with no HTTP REST
+    > endpoints — all scanner functions are invoked as direct Python calls, not
+    > over HTTP. There are therefore no HTTP API endpoints to document.
+    >
+    > This specification documents the **scanner module contracts** (function
+    > signatures, inputs, outputs, and error behaviour) in OpenAPI schema
+    > format to meet the spirit of NFR-032 within the chosen architecture.
+    >
+    > If a REST API layer is added in a future phase (e.g., FastAPI), this
+    > document should be converted to a live `/openapi.json` endpoint.
+
+  version: "1.0.0"
+  contact:
+    name: CloudSentry Dev Team
+  license:
+    name: MIT
+
+tags:
+  - name: Engine
+    description: Core scan orchestration
+  - name: Scanners
+    description: Per-service security check modules
+  - name: Compliance
+    description: CIS and NIST compliance mapping
+  - name: Reports
+    description: PDF and CSV report generation
+  - name: Database
+    description: Versioned scan persistence (SQLite)
+  - name: AI
+    description: AI-powered remediation advisor
+
+# ─── Schema Definitions ──────────────────────────────────────────────────────
+components:
+  schemas:
+
+    Finding:
+      type: object
+      description: A single security finding produced by a scan rule.
+      required:
+        - rule_id
+        - title
+        - description
+        - severity
+        - severity_score
+        - service
+        - resource_id
+        - resource_arn
+        - region
+        - cis_control_ids
+        - nist_control_ids
+        - remediation_steps
+        - remediation_terraform
+        - remediation_cli
+      properties:
+        rule_id:
+          type: string
+          description: Unique rule identifier (e.g. SE-001)
+          example: "SE-001"
+        title:
+          type: string
+          description: Short human-readable finding title
+          example: "S3 bucket 'prod-data' grants public-read ACL"
+        description:
+          type: string
+          description: Full description of the security issue
+        severity:
+          type: string
+          enum: [CRITICAL, HIGH, MEDIUM, LOW, INFO]
+          description: Severity classification
+        severity_score:
+          type: number
+          format: float
+          minimum: 0.0
+          maximum: 10.0
+          description: CVSS-like numeric severity score
+          example: 9.5
+        service:
+          type: string
+          enum: [S3, IAM, EC2, RDS, CLOUDTRAIL]
+          description: AWS service the finding relates to
+        resource_id:
+          type: string
+          description: Short resource identifier (bucket name, user name, etc.)
+        resource_arn:
+          type: string
+          description: Full AWS ARN of the affected resource
+          example: "arn:aws:s3:::my-bucket"
+        region:
+          type: string
+          description: AWS region or 'global'
+          example: "us-east-1"
+        cis_control_ids:
+          type: array
+          items:
+            type: string
+          description: CIS AWS Benchmark v2.0 control IDs this finding violates
+          example: ["2.1.1"]
+        nist_control_ids:
+          type: array
+          items:
+            type: string
+          description: NIST SP 800-53 Rev 5 control IDs this finding maps to
+          example: ["SC-7", "AC-3"]
+        remediation_steps:
+          type: string
+          description: Numbered plain-text remediation instructions
+        remediation_terraform:
+          type: string
+          description: Terraform HCL snippet to remediate the finding
+        remediation_cli:
+          type: string
+          description: AWS CLI command(s) to remediate the finding
+        status:
+          type: string
+          enum: [open, accepted_risk]
+          default: open
+          description: Current status of the finding
+
+    ScanResult:
+      type: object
+      description: Aggregated result of a complete account scan.
+      required:
+        - scan_id
+        - account_id
+        - account_alias
+        - regions
+        - timestamp
+        - findings
+        - posture_score
+        - total_checks
+        - passed_checks
+      properties:
+        scan_id:
+          type: string
+          format: uuid
+          description: Unique scan identifier
+        account_id:
+          type: string
+          description: AWS 12-digit account ID
+          example: "123456789012"
+        account_alias:
+          type: string
+          description: Human-readable AWS account alias
+          example: "acme-production"
+        regions:
+          type: array
+          items:
+            type: string
+          description: List of AWS regions scanned
+          example: ["us-east-1", "us-west-2"]
+        timestamp:
+          type: string
+          format: date-time
+          description: ISO-8601 UTC scan timestamp
+        findings:
+          type: array
+          items:
+            $ref: "#/components/schemas/Finding"
+        posture_score:
+          type: number
+          format: float
+          minimum: 0.0
+          maximum: 100.0
+          description: Security posture score (passed_checks / total_checks × 100)
+          example: 67.5
+        total_checks:
+          type: integer
+          description: Total number of checks executed
+        passed_checks:
+          type: integer
+          description: Number of checks that found no issues
+        role_arn:
+          type: string
+          description: IAM Role ARN used for assumed-role scans (empty for static keys)
+          default: ""
+
+    ComplianceReport:
+      type: object
+      description: CIS + NIST compliance scoring output.
+      properties:
+        cis:
+          type: object
+          properties:
+            score:
+              type: number
+              description: CIS compliance percentage (0–100)
+            total:
+              type: integer
+              description: Total CIS controls evaluated
+            passing:
+              type: integer
+            controls:
+              type: array
+              items:
+                type: object
+                properties:
+                  id: { type: string }
+                  section: { type: string }
+                  title: { type: string }
+                  status: { type: string, enum: [PASS, FAIL] }
+                  findings: { type: array, items: { type: string } }
+        nist:
+          type: object
+          properties:
+            score:
+              type: number
+            total_families: { type: integer }
+            passing_families: { type: integer }
+            families:
+              type: array
+              items:
+                type: object
+
+# ─── Function Contracts ───────────────────────────────────────────────────────
+# Each "path" below represents a Python module function, not an HTTP endpoint.
+
+paths:
+
+  /scanner.engine/run_scan:
+    post:
+      tags: [Engine]
+      summary: "run_scan(access_key, secret_key, regions, role_arn, progress_callback)"
+      description: |
+        Orchestrates all 5 service scanners concurrently via ThreadPoolExecutor.
+        Persists result to SQLite (SE-054) and JSON sidecar.
+
+        **NFR-001**: Completes in < 120 seconds for ≤ 200 resources.
+        **CC-002**: If role_arn is provided, calls sts:AssumeRole first.
+        **SE-053**: Calls progress_callback(service, done, total) after each scanner.
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [access_key, secret_key, regions]
+              properties:
+                access_key:
+                  type: string
+                  description: AWS Access Key ID
+                secret_key:
+                  type: string
+                  description: AWS Secret Access Key
+                regions:
+                  type: array
+                  items: { type: string }
+                role_arn:
+                  type: string
+                  default: ""
+                  description: Optional IAM Role ARN to assume (CC-002)
+      responses:
+        "200":
+          description: Scan completed successfully
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ScanResult"
+        "500":
+          description: Scan failed (credentials invalid, API error, etc.)
+
+  /scanner.s3/scan_s3:
+    post:
+      tags: [Scanners]
+      summary: "scan_s3(session, regions) -> list[Finding]"
+      description: |
+        Runs SE-001 through SE-005 (5 S3 security checks):
+        - SE-001 Public ACL (CIS 2.1.1)
+        - SE-002 Block Public Access disabled (CIS 2.1.2)
+        - SE-003 Server-side encryption missing (CIS 2.1.3)
+        - SE-004 Versioning disabled (NIST SC-28)
+        - SE-005 Access logging disabled (CIS 2.1.5)
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/Finding" }
+
+  /scanner.iam/scan_iam:
+    post:
+      tags: [Scanners]
+      summary: "scan_iam(session, regions) -> list[Finding]"
+      description: |
+        Runs SE-010 through SE-016 (7 IAM security checks):
+        - SE-010 AdministratorAccess directly attached (CIS 1.16)
+        - SE-011 Access keys older than 90 days (CIS 1.14)
+        - SE-012 Root account has active access keys (CIS 1.4)
+        - SE-013 Users with console access but no MFA (CIS 1.10)
+        - SE-014 Weak password policy (CIS 1.8)
+        - SE-015 Wildcard Action:* in role inline policy (NIST AC-6)
+        - SE-016 Unused credentials 90+ days (CIS 1.12)
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/Finding" }
+
+  /scanner.ec2/scan_ec2:
+    post:
+      tags: [Scanners]
+      summary: "scan_ec2(session, regions) -> list[Finding]"
+      description: |
+        Runs SE-020 through SE-024 (5 EC2 / Security Group checks):
+        - SE-020 SSH open to 0.0.0.0/0 (CIS 5.2)
+        - SE-021 RDP open to 0.0.0.0/0 (CIS 5.3)
+        - SE-022 EC2 instance with no IAM instance profile (NIST AC-3)
+        - SE-023 Unencrypted EBS volume (CIS 2.2.1)
+        - SE-024 All ports open to 0.0.0.0/0 (NIST SC-7)
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/Finding" }
+
+  /scanner.rds/scan_rds:
+    post:
+      tags: [Scanners]
+      summary: "scan_rds(session, regions) -> list[Finding]"
+      description: |
+        Runs SE-030 through SE-033 (4 RDS security checks):
+        - SE-030 Publicly accessible RDS instance (CIS 2.3.1)
+        - SE-031 Storage encryption disabled (CIS 2.3.2)
+        - SE-032 Automated backups disabled (NIST CP-9)
+        - SE-033 Deletion protection disabled (NIST CP-10)
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/Finding" }
+
+  /scanner.cloudtrail/scan_cloudtrail:
+    post:
+      tags: [Scanners]
+      summary: "scan_cloudtrail(session, regions) -> list[Finding]"
+      description: |
+        Runs SE-040 through SE-044 (5 CloudTrail / CloudWatch checks):
+        - SE-040 No multi-region trail logging (CIS 3.1)
+        - SE-041 Log file validation disabled (CIS 3.2)
+        - SE-042 CloudTrail S3 bucket public (CIS 3.3)
+        - SE-043 No CloudWatch Metric Filter for root usage (CIS 4.3)
+        - SE-044 Management events not logged (NIST AU-2)
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/Finding" }
+
+  /compliance.engine/build_compliance_report:
+    post:
+      tags: [Compliance]
+      summary: "build_compliance_report(findings) -> dict"
+      description: |
+        Maps a list of findings to CIS AWS Benchmark v2.0 and NIST SP 800-53 Rev5.
+        Reads control definitions from compliance/cis_mapping.json and
+        compliance/nist_mapping.json (NFR-031: JSON config files, not hardcoded).
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ComplianceReport"
+
+  /reports.pdf_report/generate_pdf:
+    post:
+      tags: [Reports]
+      summary: "generate_pdf(result, compliance) -> bytes"
+      description: |
+        Generates a 3-page ReportLab PDF: executive summary, findings table,
+        and remediation guide.
+        **NFR-003**: Completes in < 10 seconds for ≤ 200 findings.
+      responses:
+        "200":
+          description: PDF bytes — write to file or stream as download
+          content:
+            application/pdf:
+              schema:
+                type: string
+                format: binary
+
+  /reports.csv_report/generate_csv:
+    post:
+      tags: [Reports]
+      summary: "generate_csv(result) -> str"
+      description: CSV export of all findings including severity, controls, and remediation.
+      responses:
+        "200":
+          content:
+            text/csv:
+              schema:
+                type: string
+
+  /database/save_scan:
+    post:
+      tags: [Database]
+      summary: "save_scan(result) -> None"
+      description: |
+        SE-054: Persists a ScanResult to SQLite as a versioned snapshot.
+        Uses INSERT OR REPLACE — idempotent (scan_id is primary key).
+        Never raises — failures are logged as warnings.
+
+  /database/load_last_scan_as_result:
+    get:
+      tags: [Database]
+      summary: "load_last_scan_as_result() -> ScanResult | None"
+      description: |
+        NFR-021: Reconstructs the most recent ScanResult from SQLite.
+        Used by the dashboard on page load to restore state after a browser refresh.
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ScanResult"
+        "404":
+          description: No previous scan found
+
+  /ai.fix_advisor/explain_finding:
+    post:
+      tags: [AI]
+      summary: "explain_finding(finding) -> str"
+      description: |
+        Calls the Anthropic Claude API to explain a finding in plain English
+        and suggest prioritised remediation steps.
+        Requires ANTHROPIC_API_KEY environment variable.
+        Gracefully returns a helpful static message if the key is absent.
+      responses:
+        "200":
+          content:
+            text/plain:
+              schema:
+                type: string
