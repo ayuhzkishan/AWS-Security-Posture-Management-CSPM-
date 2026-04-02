@@ -17,12 +17,13 @@
 - **CIS AWS Benchmark v2.0** control mapping with per-control pass/fail status
 - **NIST SP 800-53 Rev 5** family-level compliance scoring
 - **Auto-generated remediation** — every finding includes Terraform HCL + AWS CLI fix
-- **AI Fix Advisor** — Claude explains findings in plain English (optional)
+- **AI Fix Advisor** — Claude explains findings in plain English (NFR-010 compliant)
 - **PDF & CSV exports** — executive summary + full findings table
 - **Demo Mode** — explore the full dashboard with zero AWS credentials
-- **Scan History** — track posture score trends over time
-- **Concurrent scanning** — all 5 service scanners run in parallel via ThreadPoolExecutor
-- **Crash-safe** — every API call is wrapped; one failure never aborts the full scan
+- **Scan History** — track posture score trends over time via SQLite (SE-054)
+- **Concurrent scanning** — all 5 service scanners run in parallel (NFR-001)
+- **Zero-loss refresh** — last scan automatically restores on browser refresh (NFR-021)
+- **71% Test Coverage** — 68 tests across all core modules (NFR-033)
 
 ---
 
@@ -54,7 +55,8 @@
 | SE-040 | CloudTrail | No multi-region trail actively logging | HIGH | 3.1 |
 | SE-041 | CloudTrail | Log file validation disabled | HIGH | 3.2 |
 | SE-042 | CloudTrail | CloudTrail S3 bucket is publicly accessible | CRITICAL | 3.3 |
-| SE-043 | CloudTrail | Management events not logged | MEDIUM | 3.4 |
+| SE-043 | CloudTrail | No CloudWatch Metric Filter for root account usage | MEDIUM | 4.3 |
+| SE-044 | CloudTrail | Management events not logged | MEDIUM | 3.4 |
 
 ---
 
@@ -89,19 +91,18 @@ No AWS credentials needed — click **🎮 Demo Mode** in the sidebar to explore
 
 ---
 
-## 🐳 Docker
+## 🐳 Docker (NFR-022)
+
+The most robust way to run CloudSentry is via **Docker Compose**, which persists your scan history in a local volume.
 
 ```bash
-# Build
-docker build -t cloudsentry .
-
-# Run
-docker run -p 8501:8501 \
-  -e ANTHROPIC_API_KEY=your_key_here \
-  cloudsentry
+# Start the app with a single command
+docker compose up --build
 ```
 
-Open [http://localhost:8501](http://localhost:8501)
+- **Dashboard:** [http://localhost:8501](http://localhost:8501)
+- **Persistence:** Scan history is saved in the `cloudsentry_data` volume.
+- **Config:** Update `docker-compose.yml` to add your `ANTHROPIC_API_KEY`.
 
 ---
 
@@ -168,36 +169,37 @@ A family FAILS if any of its controls appear in an open finding.
 
 ```
 cloudsentry/
-├── app.py                    # Streamlit UI — all 5 pages
-├── requirements.txt
+├── app.py                    # Streamlit UI (NFR-010/011/021/053)
+├── database.py               # SQLite Scan persistence (SE-054)
+├── openapi.yaml              # Module API Documentation (NFR-032)
+├── docker-compose.yml        # Orchestration (NFR-022)
 ├── Dockerfile
+├── requirements.txt
 ├── .github/workflows/test.yml
 ├── scanner/
-│   ├── engine.py             # Orchestrator + Finding/ScanResult dataclasses
+│   ├── engine.py             # Orchestrator (Parallel Execution - NFR-001)
+│   ├── utils.py              # AWS Throttle Backoff (SE-052) + Log Scrubbing (NFR-010)
 │   ├── s3.py                 # SE-001 to SE-005
 │   ├── iam.py                # SE-010 to SE-016
 │   ├── ec2.py                # SE-020 to SE-024
 │   ├── rds.py                # SE-030 to SE-033
-│   └── cloudtrail.py         # SE-040 to SE-043
+│   └── cloudtrail.py         # SE-040 to SE-044
 ├── compliance/
-│   ├── engine.py             # CIS + NIST scoring logic
+│   ├── engine.py             # CIS + NIST scoring (NFR-031 compliant)
 │   ├── cis_mapping.json      # 20 CIS AWS v2.0 controls
 │   └── nist_mapping.json     # 11 NIST 800-53 Rev5 controls
 ├── reports/
-│   ├── pdf_report.py         # 3-page ReportLab PDF
+│   ├── pdf_report.py         # ReportLab PDF (NFR-003 compliant)
 │   └── csv_report.py         # CSV export
 ├── ai/
-│   └── fix_advisor.py        # Claude API integration
+│   └── fix_advisor.py        # Anthropic AI Integration
 ├── data/
-│   ├── demo_findings.json    # 16 synthetic findings
-│   └── scan_history.json     # Persisted scan summaries
+│   └── demo_findings.json    # 16 synthetic findings
 └── tests/
-    ├── conftest.py
-    ├── test_s3.py            # 6 tests
-    ├── test_iam.py           # 6 tests
-    ├── test_ec2.py           # 5 tests
-    ├── test_rds.py           # 5 tests
-    └── test_cloudtrail.py    # 4 tests
+    ├── test_s3.py ... test_cloudtrail.py
+    ├── test_utils.py         # Input validation & backoff tests
+    ├── test_compliance.py    # Framework mapping tests
+    └── test_database.py      # SQLite storage tests
 ```
 
 ---
